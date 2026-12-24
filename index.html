@@ -79,6 +79,16 @@ window.dash = (() => {
 .trk .chart .ptlabel { fill: var(--color-fg); font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
 .trk .tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-xs) var(--cds-pad-sm); font-size: var(--cds-font-size-caption); white-space: nowrap; z-index: 5; }
 .trk .tip .muted { color: var(--cds-text-secondary); }
+.trk .tip.trendpop { position: fixed; left: 0; top: 0; z-index: 50; padding: var(--cds-pad-md); white-space: normal; box-sizing: border-box; color: var(--color-fg); }
+.trk .trendpop .chart { min-height: 0; }
+.trk .trendpop .name { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); }
+.trk .trendpop .ptlabel { paint-order: stroke; stroke: var(--cds-surface-popover); stroke-width: 4px; stroke-linejoin: round; }
+.trk .trendpop .misslabel { fill: var(--color-warn); font-size: var(--cds-font-size-caption); }
+.trk .trendpop .key { display: flex; flex-wrap: wrap; gap: var(--cds-gap-xs) var(--cds-gap-lg); color: var(--cds-text-secondary); }
+.trk .trendpop .key i { display: inline-block; width: 18px; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
+.trk .trendpop .key i.avg { border-top-style: dashed; border-color: var(--cds-text-secondary); }
+.trk button.trendbtn { appearance: none; background: none; border: 0; padding: 4px; margin: -4px; border-radius: 4px; cursor: pointer; display: inline-block; line-height: 0; }
+.trk button.trendbtn:hover, .trk button.trendbtn:focus-visible { background: color-mix(in srgb, var(--color-fg) 8%, transparent); }
 .trk .controls { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); align-items: center; margin-bottom: var(--cds-gap-md); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
 .trk .controls label { display: inline-flex; align-items: center; gap: var(--cds-gap-xs); }
 .trk .scroll { overflow-x: auto; max-width: 100%; }
@@ -140,7 +150,7 @@ window.dash = (() => {
   <section id="member-scores" class="card">
     <h2>Member scores per raid</h2>
     <p class="lede" style="margin-top:0"><b class="num dash-skeleton" data-draw="roster-in" data-source="roster_summary" data-field="in_guild" data-row="0">—</b> members in the guild now, <b class="num dash-skeleton" data-draw="roster-new" data-source="roster_summary" data-field="new" data-row="0">—</b> new in the latest raid, <b class="num dash-skeleton" data-draw="roster-missed" data-source="roster_summary" data-field="missed" data-row="0">—</b> missed it, and <b class="num dash-skeleton" data-draw="roster-left" data-source="roster_summary" data-field="left" data-row="0">—</b> have left since tracking began.</p>
-    <p class="sub">Each member's total score in each raid. Change compares the latest raid with the one before it. <span class="status left">Left</span> means they're no longer on the guild's member list, shown with the last raid they played. <span class="status new">New</span> means the latest raid was their first. "missed" marks a raid they skipped while in the guild; "—" means they weren't in the guild yet.</p>
+    <p class="sub">Each member's total score in each raid. Change compares the latest raid with the one before it. <span class="status left">Left</span> means they're no longer on the guild's member list, shown with the last raid they played. <span class="status new">New</span> means the latest raid was their first. "missed" marks a raid they skipped while in the guild; "—" means they weren't in the guild yet. Hover over a trend graph, or tap it, to see it larger.</p>
     <div class="controls">
       <label>Sort by
         <select class="dash-select" id="score-sort" aria-label="Sort members">
@@ -260,6 +270,12 @@ dash.calc('score_changes', {
   },
 });
 
+dash.calc('raid_average', {
+  title: 'Average score per raid', description: 'The average score of the members who scored in each raid.',
+  inputs: ['scores'],
+  fn: (scores) => d3.rollups(scores.filter((s) => s.score != null), (v) => d3.mean(v, (s) => s.score), (s) => s.date).map(([date, average]) => ({ date, average: Math.round(average) })).sort((a, b) => (a.date < b.date ? -1 : 1)),
+});
+
 dash.calc('member_relics', {
   title: 'Relic summary per member per raid', description: 'For each member after each raid: units at Relic 6+, relic levels gained and units unlocked since their previous capture.',
   inputs: ['relics'],
@@ -318,12 +334,60 @@ dash.draw('progress-chart', (el) => {
 
 <script>
 // Member scores table
+// Larger trend graph, opened from the small one in the table (hover, tap or keyboard)
+trk.trend = { pop: null, ally: null };
+trk.closeTrend = () => { const p = trk.trend.pop; if (p) p.style.display = 'none'; trk.trend.ally = null; };
+trk.openTrend = (pop, btn, m, rows, avg) => {
+  if (trk.trend.ally === m.ally && trk.trend.pop === pop) return;
+  trk.trend = { pop, ally: m.ally };
+  const VW = document.documentElement.clientWidth, VH = window.innerHeight, W = Math.min(500, VW - 16);
+  pop.replaceChildren(); pop.style.display = 'block'; pop.style.width = W + 'px';
+  const p = d3.select(pop), got = rows.filter((r) => r.y != null), a = got[0], z = got[got.length - 1], diff = z.y - a.y;
+  p.append('div').attr('class', 'name').text(m.name);
+  const sub = p.append('div').attr('class', 'num');
+  sub.append('span').text(trk.fmtM(z.y) + ' on ' + trk.day(trk.pd(z.x)) + ' · ');
+  sub.append('span').attr('class', diff > 0 ? 'up' : diff < 0 ? 'down' : '').text(trk.fmtSigned(diff) + (a.y ? ' (' + (diff > 0 ? '+' : diff < 0 ? '−' : '±') + Math.abs(diff / a.y * 100).toFixed(0) + '%)' : ''));
+  sub.append('span').attr('class', 'muted').text(' since ' + trk.day(trk.pd(a.x)));
+  const box = p.append('div').attr('class', 'chart').node();
+  const w = box.clientWidth, h = 230, g = { t: 24, r: 24, b: 26, l: 44 }, col = dash.colors[0];
+  const x = d3.scalePoint().domain(rows.map((r) => r.x)).range([g.l + 14, w - g.r]);
+  const ext = d3.extent([...got.map((r) => r.y), ...rows.map((r) => avg.get(r.x)).filter((v) => v != null)]);
+  const pad = (ext[1] - ext[0]) * 0.12 || ext[1] * 0.1 || 1;
+  const y = d3.scaleLinear().domain([Math.max(0, ext[0] - pad), ext[1] + pad]).range([h - g.b - 14, g.t]);
+  const svg = d3.select(box).append('svg').attr('height', h).attr('viewBox', `0 0 ${w} ${h}`).attr('role', 'img').attr('aria-label', 'Score per raid for ' + m.name + ', with the guild average');
+  svg.append('g').attr('class', 'grid').attr('transform', `translate(${g.l},0)`).call(d3.axisLeft(y).ticks(4).tickSize(-(w - g.l - 8)).tickFormat(''));
+  svg.append('g').attr('class', 'axis').attr('transform', `translate(${g.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat((v) => trk.fmtM(v)));
+  // With many raids, label every nth one, counting back from the latest
+  const every = Math.max(1, Math.ceil(rows.length / Math.max(1, Math.floor((w - g.l - g.r) / 40)))), show = (i) => (rows.length - 1 - i) % every === 0;
+  svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${h - g.b})`).call(d3.axisBottom(x).tickFormat((d, i) => (show(i) ? trk.day(trk.pd(d)) : '')));
+  svg.append('path').datum(rows).attr('fill', 'none').attr('stroke-width', 1.5).attr('stroke-dasharray', '5 4').style('stroke', 'var(--cds-text-secondary)').attr('d', d3.line().defined((r) => avg.get(r.x) != null).x((r) => x(r.x)).y((r) => y(avg.get(r.x))));
+  svg.append('path').datum(rows).attr('fill', 'none').attr('stroke-width', 2.5).style('stroke', col).attr('d', d3.line().defined((r) => r.y != null).x((r) => x(r.x)).y((r) => y(r.y)));
+  svg.selectAll('circle').data(got).join('circle').attr('cx', (r) => x(r.x)).attr('cy', (r) => y(r.y)).attr('r', 4).style('fill', col);
+  // Labels sit on the side away from the average line
+  svg.selectAll('text.ptlabel').data(rows.filter((r, i) => r.y != null && show(i))).join('text').attr('class', 'ptlabel').attr('text-anchor', 'middle').attr('x', (r) => x(r.x)).attr('y', (r) => y(r.y) + (r.y < (avg.get(r.x) ?? 0) ? 18 : -10)).text((r) => trk.fmtM(r.y));
+  svg.selectAll('text.misslabel').data(rows.filter((r) => r.missed)).join('text').attr('class', 'misslabel').attr('text-anchor', 'middle').attr('x', (r) => x(r.x)).attr('y', h - g.b - 6).text('missed');
+  const key = p.append('div').attr('class', 'key');
+  const k1 = key.append('span'); k1.append('i').style('border-color', col); k1.append('span').text('Score');
+  const k2 = key.append('span'); k2.append('i').attr('class', 'avg'); const av = avg.get(rows[rows.length - 1].x); k2.append('span').text('Guild average' + (av != null ? ' (' + trk.fmtM(av) + ' latest)' : ''));
+  // Above the small graph if it fits, otherwise below, always inside the window
+  const b = btn.getBoundingClientRect(), H = pop.offsetHeight;
+  const L = Math.max(8, Math.min(b.right - W, VW - W - 8)), T = Math.max(8, Math.min(b.top - H - 8 >= 8 ? b.top - H - 8 : b.bottom + 8, VH - H - 8));
+  pop.style.left = L + 'px'; pop.style.top = T + 'px';
+  const at = pop.getBoundingClientRect();
+  if (Math.abs(at.left - L) > 1 || Math.abs(at.top - T) > 1) { pop.style.left = 2 * L - at.left + 'px'; pop.style.top = 2 * T - at.top + 'px'; }
+};
+document.addEventListener('pointerdown', (e) => { if (!(e.target.closest && e.target.closest('.trendbtn'))) trk.closeTrend(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') trk.closeTrend(); });
+document.addEventListener('scroll', () => trk.closeTrend(), true);
 document.querySelectorAll('#score-sort').forEach((s) => s.addEventListener('change', () => { trk.state.sort = s.value; dash.draw('scores-table'); }));
 document.querySelectorAll('#hide-left').forEach((s) => s.addEventListener('change', () => { trk.state.hideLeft = s.checked; dash.draw('scores-table'); }));
 ['in', 'new', 'missed', 'left'].forEach((k) => dash.draw('roster-' + k, (el) => { const d = dash.data('roster_summary'); if (d.status !== 'loading') el.classList.remove('dash-skeleton'); const f = k === 'in' ? 'in_guild' : k; el.textContent = d.status === 'ok' && d.data[0] ? d.data[0][f] : '—'; }));
 dash.draw('scores-table', (el) => {
+  trk.closeTrend();
   if (!trk.ready(el, ['scores', 'score_changes', 'members', 'raids'])) return;
   el.replaceChildren();
+  const pop = d3.select(el).append('div').attr('class', 'tip trendpop').attr('data-source', 'scores raid_average').style('display', 'none').node();
+  const avgs = dash.data('raid_average'); const avg = new Map((avgs.status === 'ok' ? avgs.data : []).map((r) => [r.date, r.average]));
   const dates = dash.data('raids').data.map((r) => r.date).sort();
   const latest = dates[dates.length - 1];
   const scores = dash.data('scores').data; const ch = new Map(dash.data('score_changes').data.map((r) => [r.ally, r]));
@@ -356,7 +420,7 @@ dash.draw('scores-table', (el) => {
     const tst = tr.append('td').style('text-align', 'left').attr('data-source', 'members').attr('data-field', 'status').attr('data-where', 'ally=' + m.ally);
     tst.append('span').attr('class', 'status ' + trk.statusClass(m.status)).text(m.status === 'Left' && m.left_after ? 'Left after ' + trk.day(trk.pd(m.left_after)) : m.status);
     const end = m.in_guild ? latest : m.last_raid;
-    const vals = [];
+    const vals = [], big = [];
     dates.forEach((d) => {
       const s = sc.get(m.ally + '|' + d); const td = tr.append('td');
       const wasMember = m.first_raid && d >= m.first_raid && d <= end;
@@ -364,6 +428,7 @@ dash.draw('scores-table', (el) => {
       else if (s || wasMember) { td.attr('class', 'miss').text('missed'); if (s) td.attr('data-source', 'scores').attr('data-field', 'score').attr('data-where', 'key=' + s.key); }
       else td.attr('class', 'muted').text('—');
       vals.push(s && s.score != null ? s.score : null);
+      big.push({ x: d, y: s && s.score != null ? s.score : null, missed: !(s && s.score != null) && !!(s || wasMember) });
     });
     const c = ch.get(m.ally); const tdc = tr.append('td');
     if (c && c.change != null) tdc.attr('data-source', 'score_changes').attr('data-field', 'change').attr('data-where', 'ally=' + m.ally).attr('class', c.change > 0 ? 'up' : c.change < 0 ? 'down' : '').text(trk.fmtSigned(c.change));
@@ -375,7 +440,12 @@ dash.draw('scores-table', (el) => {
     if (pts.length > 1) {
       const w = 80, h = 22, mx = d3.max(scores, (s) => s.score) || 1;
       const xs = d3.scaleLinear().domain([0, Math.max(1, dates.length - 1)]).range([3, w - 3]); const ys = d3.scaleLinear().domain([0, mx]).range([h - 3, 3]);
-      const sv = tds.append('svg').attr('width', w).attr('height', h).attr('role', 'img').attr('aria-label', 'Score trend for ' + m.name);
+      const btn = tds.append('button').attr('type', 'button').attr('class', 'trendbtn').attr('aria-label', 'Show a larger score trend for ' + m.name);
+      const open = () => trk.openTrend(pop, btn.node(), m, big, avg); let wasOpen = false;
+      btn.on('pointerenter', (e) => { if (e.pointerType === 'mouse') open(); }).on('pointerleave', (e) => { if (e.pointerType === 'mouse') trk.closeTrend(); })
+        .on('pointerdown', () => { wasOpen = trk.trend.ally === m.ally; }).on('click', (e) => { if (wasOpen && e.pointerType === 'touch') trk.closeTrend(); else open(); })
+        .on('focus', () => { if (btn.node().matches(':focus-visible')) open(); }).on('blur', () => trk.closeTrend());
+      const sv = btn.append('svg').attr('width', w).attr('height', h).attr('role', 'img').attr('aria-label', 'Score trend for ' + m.name);
       sv.append('path').datum(pts).attr('fill', 'none').attr('stroke-width', 1.5).style('stroke', col).attr('d', d3.line().x((p) => xs(p.i)).y((p) => ys(p.v)));
       sv.append('circle').attr('cx', xs(pts[pts.length - 1].i)).attr('cy', ys(pts[pts.length - 1].v)).attr('r', 2.5).style('fill', col);
     }
